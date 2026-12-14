@@ -5,11 +5,11 @@
 // applies componentBehaviors server-side and fills resource.meta from the page.
 import { onClientRequest, onClientResponse, Request, Response } from "@automattic/vip-edge-workers-sdk/assembly/index";
 import { Config, loadConfig } from "./config";
-import { selectDecisionCookies } from "./cookies";
+import { selectDecisionCookies, setCookieValue } from "./cookies";
 import { fetchDecisions } from "./decisions";
 import { buildResource, resourceFor } from "./resource";
 import { sampleReader } from "./sampling";
-import { handleAuthenticatedRoute, handleCustomEndpoint, identityForDecision, shouldSetAnonCookie } from "./endpoints";
+import { apiEndpointsPath, handleAuthenticatedRoute, handleCustomEndpoint, identityForDecision, shouldSetAnonCookie } from "./endpoints";
 import { clientIpFrom, mayBePage, wantsDecision } from "./http";
 import { applyHttpOps, compileHttpBehavior, statusAllowsBody } from "./behavior";
 
@@ -22,6 +22,10 @@ export {
   // Buffers every client response, not just pages; anything else passes straight through.
   needs_client_response_body,
 } from "@automattic/vip-edge-workers-sdk/assembly/index";
+
+// Without an expiry the cookie lasts only as long as the browser keeps its session, which varies by
+// browser. Not HttpOnly: sites read it from page scripts.
+const ANON_COOKIE_ATTRIBUTES = "Path=/; Max-Age=31536000; Secure; SameSite=Lax";
 
 /** MOS can only read an uncompressed page; a compressed one is served as it is (D7). */
 function isUncompressed(resp: Response): bool {
@@ -38,17 +42,23 @@ onClientRequest((req: Request): void => {
   const fullUrl = "https://" + (host === null ? "" : host) + req.url;
 
   // Stage 1a: custom endpoint routing (any method).
-  if (path.startsWith(cfg.mosEndpointsPrefix)) {
-    handleCustomEndpoint(cfg, req, path);
+  const endpointsPath = apiEndpointsPath(cfg, path);
+  if (endpointsPath !== null) {
+    handleCustomEndpoint(cfg, req, endpointsPath);
     return;
   }
 
   // Stage 1b: authenticated API routing (POST/PUT/PATCH).
   if (handleAuthenticatedRoute(cfg, req, path, fullUrl)) return;
 
-  // MOS needs the page uncompressed, which has to be asked for before the response exists.
+  // MOS needs the whole page uncompressed, which has to be asked for before the response exists.
   // Every page request asks for the same variant, so the cache still shares one copy.
-  if (mayBePage(cfg, req)) req.headers.set("accept-encoding", "identity");
+  if (mayBePage(cfg, req)) {
+    req.headers.set("accept-encoding", "identity");
+    // Core refetches a partial page without these, which the worker cannot (D22).
+    req.headers.delete("range");
+    req.headers.delete("if-range");
+  }
 });
 
 onClientResponse((resp: Response): void => {
@@ -94,11 +104,18 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   const decisions = reply.decisions;
   const streamedPage = reply.page;
 
+  // The served page is transformed, so its byte ranges aren't the origin's. Before the
+  // behaviour ops, as core, so a workflow can set them.
+  resp.headers.delete("accept-ranges");
+  resp.headers.delete("content-range");
+
   // Identity is persisted before the behaviour ops, matching the upstream stage order,
-  // so a `cookies` replacement in surfaceBehavior overrides it. Only when core would set it.
+  // so a workflow's cookie of the same name overrides it. Only when core would set it.
   const identifier = decisions.identity.identifier;
+  let anonCookie: string | null = null;
   if (shouldSetAnonCookie(cfg, req.cookies, setCookies, sentIdentity, identifier, decisions.identity.isAuthenticated)) {
-    resp.headers.append("set-cookie", cfg.anonCookie + "=" + identifier + "; Path=/");
+    anonCookie = cfg.anonCookie + "=" + identifier + "; " + ANON_COOKIE_ATTRIBUTES;
+    resp.headers.append("set-cookie", anonCookie);
   }
 
   // The transformed page follows the JSON line. A workflow's own body stays in the JSON, in
@@ -106,6 +123,10 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   const behavior = compileHttpBehavior(decisions.surfaceBehavior.http);
   if (behavior !== null) {
     const status = applyHttpOps(behavior.ops, resp.headers);
+    // A `headers` or `cookies` replacement keeps the anonymous cookie, unless the workflow set its own.
+    if (anonCookie !== null && setCookieValue(resp.headers.getSetCookie(), cfg.anonCookie) === null) {
+      resp.headers.append("set-cookie", anonCookie);
+    }
     if (status != 0) resp.status = <u16>status;
     if (behavior.hasBody) resp.setBodyText(behavior.body);
     else if (streamedPage !== null) resp.body = streamedPage;

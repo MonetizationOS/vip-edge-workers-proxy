@@ -36,21 +36,29 @@ const decisions = (over = {}) => ({
     ...over,
 });
 
-/** Fake WordPress, reached by VIP on a cache miss: HTML pages, a redirect, a feed and a gzip page. */
+/** Fake WordPress, reached by VIP on a cache miss: HTML pages, a redirect, a feed, a gzip page and byte ranges. */
 function wordpress(state, { url, headers }) {
     state.originCalls.push({ url, headers });
+    const range = header(headers, 'range')[0];
+    if (range === 'bytes=0-9') {
+        const page = state.originHtml ?? ORIGIN_HTML;
+        return { status: 206, headers: [['content-type', 'text/html; charset=utf-8'], ['accept-ranges', 'bytes'], ['content-range', `bytes 0-9/${page.length}`]], body: page.slice(0, 10) };
+    }
     if (url === '/old') return { status: 301, headers: [['location', '/story']], body: '' };
+    if (url === '/upper') return { status: 200, headers: [['content-type', 'Text/HTML; charset=UTF-8']], body: ORIGIN_HTML };
     if (url === '/feed') return { status: 200, headers: [['content-type', 'application/rss+xml']], body: '<rss/>' };
     if (url === '/gz') return { status: 200, headers: [['content-type', 'text/html'], ['content-encoding', 'gzip']], body: 'binary' };
     if (url.endsWith('.css')) return { status: 200, headers: [['content-type', 'text/css']], body: 'body{}' };
     return {
         status: state.originStatus ?? 200,
-        headers: [['content-type', 'text/html; charset=utf-8'], ['etag', 'W/"abc"'], ['set-cookie', 'wp_session=xyz; Path=/'], ...(state.originSetCookies ?? [])],
+        headers: [['content-type', 'text/html; charset=utf-8'], ['etag', 'W/"abc"'], ['accept-ranges', 'bytes'], ['set-cookie', 'wp_session=xyz; Path=/'], ...(state.originSetCookies ?? [])],
         body: state.originHtml ?? ORIGIN_HTML,
     };
 }
 
 const STREAM_TYPE = 'application/vnd.mos.decision-stream.v1';
+// Core's anonymous cookie attributes: a year, HTTPS only, sent on top-level navigations.
+const ANON_ATTRIBUTES = 'Path=/; Max-Age=31536000; Secure; SameSite=Lax';
 
 /** The JSON line and the page after it; a body with no newline is all JSON. */
 const split = (body) => {
@@ -172,7 +180,7 @@ section('page view: the served page goes to MOS, transformed page comes back');
     eq('origin status', res.status, 200);
     eq('transformed page', res.body, PAYWALLED_HTML);
     eq('origin headers kept', [header(res.headers, 'content-type'), header(res.headers, 'etag')], [['text/html; charset=utf-8'], ['W/"abc"']]);
-    eq('origin cookie then anon cookie', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', 'mos_anon_id=anon-wb-1; Path=/']);
+    eq('origin cookie then anon cookie', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
     eq('reader copy is private', header(res.headers, 'cache-control'), ['private, no-store']);
 }
 
@@ -229,7 +237,10 @@ section("workflow's own response replaces the page");
     eq('status', res.status, 402);
     eq('body', res.body, 'Payment required');
     eq('headers replaced', header(res.headers, 'content-type'), ['text/plain']);
-    eq('cookies replaced, anon included', header(res.headers, 'set-cookie'), ['paywall=1']);
+    eq('cookies replaced, the anon cookie kept', header(res.headers, 'set-cookie'), ['paywall=1', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
+
+    const own = fresh({ respond: () => decisions({ surfaceBehavior: { http: { cookies: ['mos_anon_id=from-workflow; Path=/'] } } }) });
+    eq("the workflow's own anon cookie wins", header((await request(own)).headers, 'set-cookie'), ['mos_anon_id=from-workflow; Path=/']);
 }
 
 section('origin 404 still gets a decision, status preserved');
@@ -329,7 +340,7 @@ section('surfaceBehavior ops: cookie order, headers, status');
     const res = await request(state);
     eq('status overridden', res.status, 451);
     eq('header added, etag removed', [header(res.headers, 'x-mos-region'), header(res.headers, 'etag')], [['blocked'], []]);
-    eq('origin cookie, then anon, then addCookies', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', 'mos_anon_id=anon-wb-1; Path=/', 'mos_geo=eu; Path=/']);
+    eq('origin cookie, then anon, then addCookies', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`, 'mos_geo=eu; Path=/']);
     eq('page untouched without a body', res.body, ORIGIN_HTML);
 }
 
@@ -339,10 +350,9 @@ section('surfaceBehavior headers replacement wipes origin headers');
     const res = await request(state);
     eq('origin etag gone', header(res.headers, 'etag'), []);
     eq('replacement header present', header(res.headers, 'x-only'), ['this']);
-    // The set is rebuilt after the identity cookie is appended, as in the core stage order.
-    eq('replacement drops the anon cookie', header(res.headers, 'set-cookie'), []);
+    eq('the anon cookie survives the replacement', header(res.headers, 'set-cookie'), [`mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
     eq('no origin headers survive the replacement',
-        res.headers.entries().filter(([n]) => !['content-type', 'x-only', 'cache-control'].includes(n)), []);
+        res.headers.entries().filter(([n]) => !['content-type', 'x-only', 'cache-control', 'set-cookie'].includes(n)), []);
     eq('cache-control is set after the replacement', header(res.headers, 'cache-control'), ['private, no-store']);
 }
 
@@ -372,6 +382,20 @@ section('custom endpoints: full request and response');
     eq('api response headers passed through', header(res.headers, 'x-endpoint'), ['hit']);
     eq('api body passed through', JSON.parse(res.body).proxied, '/api/v1/envs/live_ab12cd/endpoints/subscribe?plan=gold');
     eq('api saw the client json body', JSON.parse(res.body).echo, { email: 'x@y.z' });
+}
+
+section("custom endpoints: an app's namespace");
+{
+    const state = fresh();
+    const res = await request(state, { url: '/mos-namespaces/app_123/endpoints/subscribe?plan=gold', headers: [['host', 'site.test'], ['cookie', 'mos_anon_id=a1']] });
+    eq('short-circuited, origin never contacted', [res.shortCircuited, state.originCalls.length], [true, 0]);
+    eq("rewritten to the app's namespace with query", state.mosCalls[0].url, 'https://api.mos.test/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/subscribe?plan=gold');
+    eq('with the key and request context', [header(state.mosCalls[0].headers, 'x-mos-key'), header(state.mosCalls[0].headers, 'x-mos-endpoint-request-context')],
+        [['PublicBearer sk_live_ab12cd'], ['{"identity":{"anonymousIdentifier":"a1"},"clientMetadata":{}}']]);
+
+    const other = fresh();
+    const page = await request(other, { url: '/mos-namespaces/app_123/other' });
+    eq('another path under the prefix goes to the origin', [page.shortCircuited, other.originCalls.length], [false, 1]);
 }
 
 section('authenticated route with JWT');
@@ -418,7 +442,7 @@ section('anonymous cookie: set only when core would');
 
     let state = fresh({ respond: () => decisions({ identity: mosDecision('new-1') }) });
     let res = await request(state, { headers: asReader('') });
-    eq('minted: the id is set', anonCookies(res), ['mos_anon_id=new-1; Path=/']);
+    eq('minted: the id is set', anonCookies(res), [`mos_anon_id=new-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ respond: () => decisions({ identity: mosDecision('existing-1') }) });
     res = await request(state, { headers: asReader('mos_anon_id=existing-1') });
@@ -430,7 +454,7 @@ section('anonymous cookie: set only when core would');
     state = fresh({ respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t') });
     eq('jwt fallback sent', sentBody(state.mosCalls[0]).identity, { userJwt: 'j.w.t', createAnonymousIdentifierFallback: true });
-    eq('jwt reported unauthenticated, no anon cookie: set', anonCookies(res), ['mos_anon_id=fallback-1; Path=/']);
+    eq('jwt reported unauthenticated, no anon cookie: set', anonCookies(res), [`mos_anon_id=fallback-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t; mos_anon_id=existing-1') });
@@ -442,7 +466,7 @@ section('anonymous cookie: set only when core would');
 
     state = fresh({ originSetCookies: [['set-cookie', 'mos_user_jwt=origin.jwt; Path=/']], respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_anon_id=req-anon') });
-    eq('the origin jwt hides the request anon cookie, so the fallback id is set', anonCookies(res), ['mos_anon_id=fallback-1; Path=/']);
+    eq('the origin jwt hides the request anon cookie, so the fallback id is set', anonCookies(res), [`mos_anon_id=fallback-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ env: { ...ENV, MOS_ANON_FALLBACK: 'false' }, respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t') });
@@ -486,7 +510,7 @@ section('MOS_DECISIONS_PERCENT: sticky per reader through the bucket cookie (D4)
     }
     ok('a new reader landed in the rollout', inSample);
     eq('the token is not forwarded as an origin cookie', sentBody(inSample.s.mosCalls[0]).http.cookies, undefined);
-    eq('and survives a cookie reset', setCookieNames(inSample.r), ['reset', 'mos_bucket']);
+    eq('and survives a cookie reset, as the anon cookie does', setCookieNames(inSample.r), ['reset', 'mos_anon_id', 'mos_bucket']);
 }
 
 section('ignore patterns are regexes, anchored by the pattern');
@@ -508,6 +532,35 @@ section('gating by response, not by path guess');
     state = fresh();
     const res = await request(state, { url: '/assets/app.css' });
     eq('static asset: no MOS call, untouched', [state.mosCalls.length, res.body], [0, 'body{}']);
+}
+
+section('range requests for pages get the whole page');
+{
+    const state = fresh();
+    const res = await request(state, { headers: [['host', 'site.test'], ['range', 'bytes=0-9'], ['if-range', 'W/"abc"']] });
+    eq('Range and If-Range not sent on', [header(state.originCalls[0].headers, 'range'), header(state.originCalls[0].headers, 'if-range')], [[], []]);
+    eq('MOS got the whole page', sentPage(state.mosCalls[0]), ORIGIN_HTML);
+    eq('the whole transformed page served', [res.status, res.body], [200, PAYWALLED_HTML]);
+    eq('Accept-Ranges removed from the decided page', header(res.headers, 'accept-ranges'), []);
+
+    const failed = await request(fresh({ mosFail: true }));
+    eq('the page as served keeps Accept-Ranges', header(failed.headers, 'accept-ranges'), ['bytes']);
+
+    const kept = fresh({ respond: () => decisions({ surfaceBehavior: { http: { addHeaders: [{ name: 'accept-ranges', value: 'none' }] } } }) });
+    eq('a workflow can set Accept-Ranges', header((await request(kept)).headers, 'accept-ranges'), ['none']);
+
+    // The path guess keeps Range on an asset-looking path, so a page there can come back partial (D22).
+    const asset = fresh();
+    const partial = await request(asset, { url: '/story.json', headers: [['host', 'site.test'], ['range', 'bytes=0-9']] });
+    eq('a range of a page is served as it is, with no MOS call', [asset.mosCalls.length, partial.status, partial.body, header(partial.headers, 'content-range')],
+        [0, 206, ORIGIN_HTML.slice(0, 10), [`bytes 0-9/${ORIGIN_HTML.length}`]]);
+}
+
+section('HTML Content-Type matched whatever its case');
+{
+    const state = fresh();
+    await request(state, { url: '/upper' });
+    eq('Text/HTML is decided', state.mosCalls.length, 1);
 }
 
 section('fail open on a MOS API error');

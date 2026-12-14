@@ -9,7 +9,7 @@
 
 This worker includes handling for both HTTP response modification and CSS-targeted Components for content modifications including: removal/truncation, displaying offerings, and custom messaging.
 
-VIP edge workers are AssemblyScript compiled to WebAssembly, so this worker can't use [`@monetizationos/proxy`](https://www.npmjs.com/package/@monetizationos/proxy). It is a hand port of that pipeline, tracking 1.8.0, and behaves like our [Cloudflare proxy worker](https://github.com/MonetizationOS/cloudflare-proxy-worker). The intentional differences are listed by ID in [`DIVERGENCES.md`](DIVERGENCES.md). The SDK ships no host, so this repository also carries the local one the worker is tested on, in [`devkit/`](devkit).
+VIP edge workers are AssemblyScript compiled to WebAssembly, so this worker can't use [`@monetizationos/proxy`](https://www.npmjs.com/package/@monetizationos/proxy). It is a hand port of that pipeline, tracking 1.12.0, and behaves like our [Cloudflare proxy worker](https://github.com/MonetizationOS/cloudflare-proxy-worker). The intentional differences are listed by ID in [`DIVERGENCES.md`](DIVERGENCES.md). The SDK ships no host, so this repository also carries the local one the worker is tested on, in [`devkit/`](devkit).
 
 Not affiliated with Automattic.
 
@@ -46,6 +46,7 @@ The worker reads these with `getenv`. If any is missing, it passes every request
 - `MOS_ANON_COOKIE`: Cookie name for anonymous sessions. Defaults to `mos_anon_id`.
 - `MOS_ANON_FALLBACK`: Set to `false` to stop minting an anonymous id when the reader has none. Defaults to `true`.
 - `MOS_ENDPOINTS_PREFIX`: Path prefix for proxied custom endpoints. Defaults to `/mos-endpoints/`.
+- `MOS_NAMESPACES_PREFIX`: Path prefix for the custom endpoints an app installed, as `<prefix><appId>/endpoints/<path>`. Defaults to `/mos-namespaces/`.
 - `MOS_ENVIRONMENT`: The environment path segment for custom endpoints. Derived from the key by default.
 
 ## Optional: paths that skip surface decisions
@@ -81,13 +82,14 @@ Each pattern is a regex tested against the cookie **name**. Plain names like `^_
 The worker runs in `onClientResponse`, after VIP's cache, and sends MonetizationOS the page itself:
 
 ```
-onClientRequest   1a  /mos-endpoints/*      -> fetch API, respondWith  (short-circuit)
+onClientRequest   1a  /mos-endpoints/*, /mos-namespaces/<appId>/endpoints/*
+                                            -> fetch API, respondWith  (short-circuit)
                   1b  authenticated routes  -> merge body + identity, respondWith
-                  path not an asset or ignored -> accept-encoding: identity
+                  path not an asset or ignored -> accept-encoding: identity, no Range or If-Range
                         |
               (cache, or origin on a miss: the page is stored as the origin sent it)
                         |
-onClientResponse  text/html, not a redirect, path not ignored, uncompressed?
+onClientResponse  text/html, not a redirect or a range, path not ignored, uncompressed?
                                        no  -> served as is
                   POST /api/v1/surface-decisions  (application/vnd.mos.decision-stream.v1)
                        JSON line (http.proxyOrigin = { status }), \n, the page's raw bytes
@@ -101,8 +103,8 @@ onClientResponse  text/html, not a redirect, path not ignored, uncompressed?
 
 - **Caching.** VIP caches the origin's page and each reader's copy is transformed on the way out, so the origin renders a page once per cache lifetime. Every page view still makes one MonetizationOS call carrying the page.
 - **Transforms.** MonetizationOS fills `resource.meta` from the page and applies `componentBehaviors` with the same transforms as the Cloudflare proxy, `replaceRange` included.
-- **Identity.** A JWT cookie wins, then an existing anonymous id, else a new one is minted. Cookies the origin sets in its response win over the request's. The anonymous cookie is set when MonetizationOS minted the id, or for a JWT fallback MonetizationOS reports unauthenticated when the reader has no anonymous cookie.
-- **Custom endpoints.** `<prefix>/rest?q` is proxied to the API with the client's method, headers and body, plus `x-mos-key: PublicBearer <key>` and `x-mos-endpoint-request-context`.
+- **Identity.** A JWT cookie wins, then an existing anonymous id, else a new one is minted. Cookies the origin sets in its response win over the request's. The anonymous cookie is set when MonetizationOS minted the id, or for a JWT fallback MonetizationOS reports unauthenticated when the reader has no anonymous cookie. It lasts a year and is `Secure` and `SameSite=Lax`.
+- **Custom endpoints.** `<prefix>/rest?q` is proxied to the API's `endpoints/rest?q`, and `<namespaces prefix><appId>/endpoints/rest?q` to `namespaces/<appId>/endpoints/rest?q`, with the client's method, headers and body, plus `x-mos-key: PublicBearer <key>` and `x-mos-endpoint-request-context`.
 - **Version.** The `x-mos-proxy-version` header the worker sends is the core version it tracks.
 
 ### Failure handling
@@ -110,7 +112,7 @@ onClientResponse  text/html, not a redirect, path not ignored, uncompressed?
 As with every MonetizationOS proxy, a failed decision serves the full page:
 
 - **MonetizationOS fails:** the page as served, unmodified.
-- **Not `text/html`, a redirect, compressed, or an ignored path:** as served, no MonetizationOS call.
+- **Not `text/html`, a redirect, a range (206), compressed, or an ignored path:** as served, no MonetizationOS call.
 - **Unconfigured:** pass-through.
 - **A transform fails mid-page:** once the JSON line is out, MonetizationOS can't change the status, so the response body errors. The host fails the fetch and serves the page as it was.
 

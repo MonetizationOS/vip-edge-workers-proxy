@@ -3,9 +3,16 @@ import { JSON } from "json-as";
 import { loadConfig } from "./config";
 import { Cookies } from "@automattic/vip-edge-workers-sdk/assembly/index";
 import { HttpPayload } from "./decisions";
-import { identityForDecision, mergeBody, shouldSetAnonCookie } from "./endpoints";
+import { apiEndpointsPath, customEndpointTarget, identityForDecision, mergeBody, shouldSetAnonCookie } from "./endpoints";
 
-export { customEndpointTarget, matchRoute, mergeBody } from "./endpoints";
+export { matchRoute, mergeBody } from "./endpoints";
+
+/** The API URL a request path is proxied to, or "" when it is not a custom endpoint. */
+export function customEndpointTargetFor(path: string, query: string): string {
+  const cfg = loadConfig();
+  const endpointsPath = apiEndpointsPath(cfg, path);
+  return endpointsPath === null ? "" : customEndpointTarget(cfg, endpointsPath, query);
+}
 
 /** Mirrors identityFromRequest + buildHttpPayload without a host Request. */
 export function buildIdentityForTest(body: string, cookieHeader: string, url: string): string {

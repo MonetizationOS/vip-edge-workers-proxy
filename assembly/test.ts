@@ -46,12 +46,12 @@ export function testBuildIdentity(aPtr: usize, aLen: i32, jPtr: usize, jLen: i32
 
 // --- config / endpoints / authenticated routes ---
 import { loadConfig } from "./config";
-import { customEndpointTarget, matchRoute, mergeBody, buildIdentityForTest } from "./testsupport";
+import { customEndpointTargetFor, matchRoute, mergeBody, buildIdentityForTest } from "./testsupport";
 
 export function testLoadConfig(): void { setOut(loadConfig().summary()); }
 
 export function testCustomEndpointTarget(pPtr: usize, pLen: i32, qPtr: usize, qLen: i32): void {
-  setOut(customEndpointTarget(loadConfig(), String.UTF8.decodeUnsafe(pPtr, pLen), String.UTF8.decodeUnsafe(qPtr, qLen)));
+  setOut(customEndpointTargetFor(String.UTF8.decodeUnsafe(pPtr, pLen), String.UTF8.decodeUnsafe(qPtr, qLen)));
 }
 
 export function testMatchRoute(pPtr: usize, pLen: i32, mPtr: usize, mLen: i32): void {

@@ -1,10 +1,10 @@
-Tracks `@monetizationos/proxy` 1.8.0.
+Tracks `@monetizationos/proxy` 1.12.0.
 
 The port's scope of conformance is the contract with MOS and proxy conventions: the decisions request shape and headers, identity and the anonymous cookie, ignore patterns, surface-decision cookies, path gating, behaviour ops, custom and authenticated endpoints, and resource building. It is not HTML rewriting. Each difference from core that is intentional, or known and accepted, is listed here. Comments and tests that describe a divergence carry its ID.
 
 Bump `PORTED_CORE_VERSION` in `assembly/version.ts`, `config.portedCoreVersion` in `package.json` and the first line of this file together. `npm test` checks that all three agree.
 
-| ID | Area | Core 1.8.0 | This port | Why |
+| ID | Area | Core 1.12.0 | This port | Why |
 | --- | --- | --- | --- | --- |
 | D1 | Whole-body mode | Sends `http.proxyOrigin.status` only, never the page. Honours `surfaceBehavior.http.body` as a workflow-supplied replacement that skips components. | Also sends the page, as a decision stream (`application/vnd.mos.decision-stream.v1`): the request's JSON line, a newline, then the page's raw bytes. Serves the transformed page that MOS streams back after the decision's JSON line, and the page as served when none follows. `surfaceBehavior.http.body` is still a workflow's own body. | VIP's edge cannot rewrite HTML, so MOS does it. The stream is undocumented, needs whole-body enabled for the org (MOS answers 403 otherwise) and an `sk_` key. |
 | D2 | HTML rewriting | Applies `componentBehaviors`, injects `injectScriptUrl`, parses page metadata into `resource.meta`, rewrites links. | None of these. `componentBehaviors` is not modelled, and `resource.meta` is omitted. | MOS applies components server-side in whole-body mode and fills `resource.meta` from the page it is sent. |
@@ -26,5 +26,6 @@ Bump `PORTED_CORE_VERSION` in `assembly/version.ts`, `config.portedCoreVersion` 
 | D19 | Endpoint failures | A failing API fetch propagates the fetcher's error to the platform. | Custom endpoints answer 502 `MOS endpoint unavailable`, authenticated routes 502 `MOS API unavailable`. | A 502 is a clean answer for the client, with no worker error. |
 | D20 | Request URL | `http.url` is the request URL as the runtime received it. | `https://` plus the Host header plus the path and query. | The worker sees an origin-relative URL, and assumes https. |
 | D21 | Missing config | Fails when the config is invalid (`new URL` throws). | If `MOS_HOST`, `MOS_SURFACE_SLUG` or `MOS_SECRET_KEY` is missing, the worker does nothing. | A half-configured site should keep serving pages. |
+| D22 | Range requests | Fetches a page again without `Range` and `If-Range` when the origin answers a range request with part of it (206), and never sends them for a method other than GET or HEAD. Removes `Accept-Ranges` and `Content-Range` from every HTML response. | Drops `Range` and `If-Range` from every request that looks like a page (`mayBePage`, D7), so the page comes back whole. A 206 that still arrives, at an asset-looking path, is served as it is with no decision. Removes `Accept-Ranges` and `Content-Range` from decided pages only. | The worker cannot fetch the origin, which VIP fronts (D18), so the whole page has to be asked for before the response exists. A page served as it is keeps valid byte ranges. |
 
 D3 (anonymous cookie) is closed: the port sets `mos_anon_id` under core's rule. IDs are never reused.

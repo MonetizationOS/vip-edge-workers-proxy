@@ -154,6 +154,9 @@ eq('trailing slash trimmed', (setEnv({ MOS_HOST: 'https://api.example.com/' }), 
 setEnv();
 eq('environment from secret key', cfgFields()[2], 'live_ab12cd');
 eq('default endpoints prefix', cfgFields()[3], '/mos-endpoints/');
+eq('default namespaces prefix', cfgFields()[13], '/mos-namespaces/');
+eq('namespaces prefix overridable', (setEnv({ MOS_NAMESPACES_PREFIX: '/_apps/' }), cfgFields()[13]), '/_apps/');
+setEnv();
 eq('default cookie names', [cfgFields()[4], cfgFields()[5]], ['mos_anon_id', 'mos_user_jwt']);
 eq('anon fallback defaults true', cfgFields()[6], 'true');
 
@@ -225,10 +228,28 @@ eq('strips duplicated leading slashes',
 eq('bare prefix -> empty endpoint',
     target('/mos-endpoints/'),
     'https://api.monetizationos.com/api/v1/envs/live_ab12cd/endpoints/');
+eq('not a custom endpoint', target('/story'), '');
+eq("an app's endpoint reaches its namespace",
+    target('/mos-namespaces/app_123/endpoints/checkout/start', '?plan=gold'),
+    'https://api.monetizationos.com/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/checkout/start?plan=gold');
+eq('bare app endpoints path -> empty endpoint',
+    target('/mos-namespaces/app_123/endpoints/'),
+    'https://api.monetizationos.com/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/');
+eq('other paths under the namespaces prefix are not endpoints',
+    ['/mos-namespaces/app_123/other', '/mos-namespaces/app_123/endpoints', '/mos-namespaces//endpoints/x', '/mos-namespaces/'].map((p) => target(p)),
+    ['', '', '', '']);
 setEnv({ MOS_ENDPOINTS_PREFIX: '/_mos/' });
 eq('honours custom prefix',
     target('/_mos/thing'),
     'https://api.monetizationos.com/api/v1/envs/live_ab12cd/endpoints/thing');
+setEnv({ MOS_NAMESPACES_PREFIX: '/_apps' });
+eq('honours a custom namespaces prefix, with or without its trailing slash',
+    target('/_apps/app_123/endpoints/thing'),
+    'https://api.monetizationos.com/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/thing');
+setEnv({ MOS_ENDPOINTS_PREFIX: '/mos/', MOS_NAMESPACES_PREFIX: '/mos/apps/' });
+eq('the namespaces prefix is tried first',
+    [target('/mos/apps/app_123/endpoints/x'), target('/mos/apps/other')],
+    ['https://api.monetizationos.com/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/x', 'https://api.monetizationos.com/api/v1/envs/live_ab12cd/endpoints/apps/other']);
 
 console.log('\nauthenticated route matching');
 setEnv({ MOS_AUTHENTICATED_ROUTES: 'POST /wp-json/mos/checkout>/api/v1/checkout, PATCH /wp-json/mos/profile>/api/v1/profile' });
