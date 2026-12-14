@@ -83,17 +83,36 @@ export function identityFromRequest(cfg: Config, req: Request): IdentityPayload 
 }
 
 /**
- * Proxies the custom-endpoint prefix to the API. Rewrites `<prefix>/rest?q` to
- * `<mosHost>/api/v1/envs/<env>/endpoints/rest?q`, forwarding the client's
- * method, headers, and body — the client's own auth travels with it.
+ * The custom endpoint path under `/api/v1/envs/<env>/`, or null when the request is not for one:
+ * `<namespacesPrefix><appId>/endpoints/rest` reaches `namespaces/<appId>/endpoints/rest`, and
+ * `<endpointsPrefix>rest` the default namespace's `endpoints/rest`.
  */
-export function customEndpointTarget(cfg: Config, path: string, query: string): string {
-  const rest = stripLeadingSlash(path.slice(cfg.mosEndpointsPrefix.length));
-  return cfg.mosHost + "/api/v1/envs/" + cfg.mosEnvironment + "/endpoints/" + rest + query;
+export function apiEndpointsPath(cfg: Config, path: string): string | null {
+  // An app's endpoints live in a namespace named after the app, so the path mirrors the API's.
+  if (path.startsWith(cfg.mosNamespacesPrefix)) {
+    const rest = path.slice(cfg.mosNamespacesPrefix.length);
+    const start = rest.startsWith("/") ? 1 : 0;
+    const slash = rest.indexOf("/", start);
+    if (slash > start && rest.startsWith("endpoints/", slash + 1)) {
+      return "namespaces/" + rest.slice(start, slash) + "/" + rest.slice(slash + 1);
+    }
+  }
+  if (path.startsWith(cfg.mosEndpointsPrefix)) {
+    return "endpoints/" + stripLeadingSlash(path.slice(cfg.mosEndpointsPrefix.length));
+  }
+  return null;
 }
 
-export function handleCustomEndpoint(cfg: Config, req: Request, path: string): void {
-  const target = customEndpointTarget(cfg, path, req.query.length > 0 ? "?" + req.query : "");
+/**
+ * Proxies a custom endpoint to `<mosHost>/api/v1/envs/<env>/<endpointsPath>?q`, forwarding the
+ * client's method, headers, and body — the client's own auth travels with it.
+ */
+export function customEndpointTarget(cfg: Config, endpointsPath: string, query: string): string {
+  return cfg.mosHost + "/api/v1/envs/" + cfg.mosEnvironment + "/" + endpointsPath + query;
+}
+
+export function handleCustomEndpoint(cfg: Config, req: Request, endpointsPath: string): void {
+  const target = customEndpointTarget(cfg, endpointsPath, req.query.length > 0 ? "?" + req.query : "");
 
   const headers = forwardHeaders(req, "");
   setProxyHeaders(headers);

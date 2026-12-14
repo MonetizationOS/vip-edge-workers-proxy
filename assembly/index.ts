@@ -9,7 +9,7 @@ import { selectDecisionCookies, setCookieValue } from "./cookies";
 import { fetchDecisions } from "./decisions";
 import { buildResource, resourceFor } from "./resource";
 import { sampleReader } from "./sampling";
-import { handleAuthenticatedRoute, handleCustomEndpoint, identityForDecision, shouldSetAnonCookie } from "./endpoints";
+import { apiEndpointsPath, handleAuthenticatedRoute, handleCustomEndpoint, identityForDecision, shouldSetAnonCookie } from "./endpoints";
 import { clientIpFrom, mayBePage, wantsDecision } from "./http";
 import { applyHttpOps, compileHttpBehavior, statusAllowsBody } from "./behavior";
 
@@ -38,8 +38,9 @@ onClientRequest((req: Request): void => {
   const fullUrl = "https://" + (host === null ? "" : host) + req.url;
 
   // Stage 1a: custom endpoint routing (any method).
-  if (path.startsWith(cfg.mosEndpointsPrefix)) {
-    handleCustomEndpoint(cfg, req, path);
+  const endpointsPath = apiEndpointsPath(cfg, path);
+  if (endpointsPath !== null) {
+    handleCustomEndpoint(cfg, req, endpointsPath);
     return;
   }
 

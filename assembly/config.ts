@@ -2,6 +2,7 @@
 import { getenv } from "@automattic/vip-edge-workers-sdk/assembly/index";
 
 const DEFAULT_ENDPOINTS_PREFIX = "/mos-endpoints/";
+const DEFAULT_NAMESPACES_PREFIX = "/mos-namespaces/";
 const DEFAULT_ROUTE_NAMES: string[] = ["offer-redemptions", "access-checks", "surface-decisions", "counter-updates"];
 
 export class AuthRoute {
@@ -16,6 +17,7 @@ export class Config {
   mosSecretKey: string = "";
   mosEnvironment: string = "";
   mosEndpointsPrefix: string = DEFAULT_ENDPOINTS_PREFIX;
+  mosNamespacesPrefix: string = DEFAULT_NAMESPACES_PREFIX;
   anonCookie: string = "mos_anon_id";
   jwtCookie: string = "mos_user_jwt";
   ignorePrefixes: string[] = [];
@@ -43,7 +45,8 @@ export class Config {
       + this.mosEndpointsPrefix + "\n" + this.anonCookie + "\n" + this.jwtCookie + "\n"
       + this.anonFallback.toString() + "\n" + routes + "\n" + this.ignorePrefixes.join("|")
       + "\n" + this.includeHttp.toString() + "\n" + this.ignorePatterns.join(" ")
-      + "\n" + this.decisionCookiePatterns.join(" ") + "\n" + this.decisionsPercent.toString();
+      + "\n" + this.decisionCookiePatterns.join(" ") + "\n" + this.decisionsPercent.toString()
+      + "\n" + this.mosNamespacesPrefix;
   }
 }
 
@@ -134,6 +137,8 @@ export function loadConfig(): Config {
 
   const prefix = getenv("MOS_ENDPOINTS_PREFIX");
   if (prefix !== null && prefix.length > 0) c.mosEndpointsPrefix = prefix;
+  const namespacesPrefix = getenv("MOS_NAMESPACES_PREFIX");
+  if (namespacesPrefix !== null && namespacesPrefix.length > 0) c.mosNamespacesPrefix = namespacesPrefix;
   const anon = getenv("MOS_ANON_COOKIE");
   if (anon !== null && anon.length > 0) c.anonCookie = anon;
   const jwt = getenv("MOS_JWT_COOKIE");

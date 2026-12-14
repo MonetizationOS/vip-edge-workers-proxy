@@ -382,6 +382,20 @@ section('custom endpoints: full request and response');
     eq('api saw the client json body', JSON.parse(res.body).echo, { email: 'x@y.z' });
 }
 
+section("custom endpoints: an app's namespace");
+{
+    const state = fresh();
+    const res = await request(state, { url: '/mos-namespaces/app_123/endpoints/subscribe?plan=gold', headers: [['host', 'site.test'], ['cookie', 'mos_anon_id=a1']] });
+    eq('short-circuited, origin never contacted', [res.shortCircuited, state.originCalls.length], [true, 0]);
+    eq("rewritten to the app's namespace with query", state.mosCalls[0].url, 'https://api.mos.test/api/v1/envs/live_ab12cd/namespaces/app_123/endpoints/subscribe?plan=gold');
+    eq('with the key and request context', [header(state.mosCalls[0].headers, 'x-mos-key'), header(state.mosCalls[0].headers, 'x-mos-endpoint-request-context')],
+        [['PublicBearer sk_live_ab12cd'], ['{"identity":{"anonymousIdentifier":"a1"},"clientMetadata":{}}']]);
+
+    const other = fresh();
+    const page = await request(other, { url: '/mos-namespaces/app_123/other' });
+    eq('another path under the prefix goes to the origin', [page.shortCircuited, other.originCalls.length], [false, 1]);
+}
+
 section('authenticated route with JWT');
 {
     const state = fresh();
