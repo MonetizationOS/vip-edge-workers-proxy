@@ -23,6 +23,10 @@ export {
   needs_client_response_body,
 } from "@automattic/vip-edge-workers-sdk/assembly/index";
 
+// Without an expiry the cookie lasts only as long as the browser keeps its session, which varies by
+// browser. Not HttpOnly: sites read it from page scripts.
+const ANON_COOKIE_ATTRIBUTES = "Path=/; Max-Age=31536000; Secure; SameSite=Lax";
+
 /** MOS can only read an uncompressed page; a compressed one is served as it is (D7). */
 function isUncompressed(resp: Response): bool {
   const encoding = resp.headers.get("content-encoding");
@@ -110,7 +114,7 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   const identifier = decisions.identity.identifier;
   let anonCookie: string | null = null;
   if (shouldSetAnonCookie(cfg, req.cookies, setCookies, sentIdentity, identifier, decisions.identity.isAuthenticated)) {
-    anonCookie = cfg.anonCookie + "=" + identifier + "; Path=/";
+    anonCookie = cfg.anonCookie + "=" + identifier + "; " + ANON_COOKIE_ATTRIBUTES;
     resp.headers.append("set-cookie", anonCookie);
   }
 

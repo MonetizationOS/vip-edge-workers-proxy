@@ -57,6 +57,8 @@ function wordpress(state, { url, headers }) {
 }
 
 const STREAM_TYPE = 'application/vnd.mos.decision-stream.v1';
+// Core's anonymous cookie attributes: a year, HTTPS only, sent on top-level navigations.
+const ANON_ATTRIBUTES = 'Path=/; Max-Age=31536000; Secure; SameSite=Lax';
 
 /** The JSON line and the page after it; a body with no newline is all JSON. */
 const split = (body) => {
@@ -178,7 +180,7 @@ section('page view: the served page goes to MOS, transformed page comes back');
     eq('origin status', res.status, 200);
     eq('transformed page', res.body, PAYWALLED_HTML);
     eq('origin headers kept', [header(res.headers, 'content-type'), header(res.headers, 'etag')], [['text/html; charset=utf-8'], ['W/"abc"']]);
-    eq('origin cookie then anon cookie', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', 'mos_anon_id=anon-wb-1; Path=/']);
+    eq('origin cookie then anon cookie', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
     eq('reader copy is private', header(res.headers, 'cache-control'), ['private, no-store']);
 }
 
@@ -235,7 +237,7 @@ section("workflow's own response replaces the page");
     eq('status', res.status, 402);
     eq('body', res.body, 'Payment required');
     eq('headers replaced', header(res.headers, 'content-type'), ['text/plain']);
-    eq('cookies replaced, the anon cookie kept', header(res.headers, 'set-cookie'), ['paywall=1', 'mos_anon_id=anon-wb-1; Path=/']);
+    eq('cookies replaced, the anon cookie kept', header(res.headers, 'set-cookie'), ['paywall=1', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
 
     const own = fresh({ respond: () => decisions({ surfaceBehavior: { http: { cookies: ['mos_anon_id=from-workflow; Path=/'] } } }) });
     eq("the workflow's own anon cookie wins", header((await request(own)).headers, 'set-cookie'), ['mos_anon_id=from-workflow; Path=/']);
@@ -338,7 +340,7 @@ section('surfaceBehavior ops: cookie order, headers, status');
     const res = await request(state);
     eq('status overridden', res.status, 451);
     eq('header added, etag removed', [header(res.headers, 'x-mos-region'), header(res.headers, 'etag')], [['blocked'], []]);
-    eq('origin cookie, then anon, then addCookies', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', 'mos_anon_id=anon-wb-1; Path=/', 'mos_geo=eu; Path=/']);
+    eq('origin cookie, then anon, then addCookies', header(res.headers, 'set-cookie'), ['wp_session=xyz; Path=/', `mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`, 'mos_geo=eu; Path=/']);
     eq('page untouched without a body', res.body, ORIGIN_HTML);
 }
 
@@ -348,7 +350,7 @@ section('surfaceBehavior headers replacement wipes origin headers');
     const res = await request(state);
     eq('origin etag gone', header(res.headers, 'etag'), []);
     eq('replacement header present', header(res.headers, 'x-only'), ['this']);
-    eq('the anon cookie survives the replacement', header(res.headers, 'set-cookie'), ['mos_anon_id=anon-wb-1; Path=/']);
+    eq('the anon cookie survives the replacement', header(res.headers, 'set-cookie'), [`mos_anon_id=anon-wb-1; ${ANON_ATTRIBUTES}`]);
     eq('no origin headers survive the replacement',
         res.headers.entries().filter(([n]) => !['content-type', 'x-only', 'cache-control', 'set-cookie'].includes(n)), []);
     eq('cache-control is set after the replacement', header(res.headers, 'cache-control'), ['private, no-store']);
@@ -440,7 +442,7 @@ section('anonymous cookie: set only when core would');
 
     let state = fresh({ respond: () => decisions({ identity: mosDecision('new-1') }) });
     let res = await request(state, { headers: asReader('') });
-    eq('minted: the id is set', anonCookies(res), ['mos_anon_id=new-1; Path=/']);
+    eq('minted: the id is set', anonCookies(res), [`mos_anon_id=new-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ respond: () => decisions({ identity: mosDecision('existing-1') }) });
     res = await request(state, { headers: asReader('mos_anon_id=existing-1') });
@@ -452,7 +454,7 @@ section('anonymous cookie: set only when core would');
     state = fresh({ respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t') });
     eq('jwt fallback sent', sentBody(state.mosCalls[0]).identity, { userJwt: 'j.w.t', createAnonymousIdentifierFallback: true });
-    eq('jwt reported unauthenticated, no anon cookie: set', anonCookies(res), ['mos_anon_id=fallback-1; Path=/']);
+    eq('jwt reported unauthenticated, no anon cookie: set', anonCookies(res), [`mos_anon_id=fallback-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t; mos_anon_id=existing-1') });
@@ -464,7 +466,7 @@ section('anonymous cookie: set only when core would');
 
     state = fresh({ originSetCookies: [['set-cookie', 'mos_user_jwt=origin.jwt; Path=/']], respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_anon_id=req-anon') });
-    eq('the origin jwt hides the request anon cookie, so the fallback id is set', anonCookies(res), ['mos_anon_id=fallback-1; Path=/']);
+    eq('the origin jwt hides the request anon cookie, so the fallback id is set', anonCookies(res), [`mos_anon_id=fallback-1; ${ANON_ATTRIBUTES}`]);
 
     state = fresh({ env: { ...ENV, MOS_ANON_FALLBACK: 'false' }, respond: () => decisions({ identity: mosDecision('fallback-1') }) });
     res = await request(state, { headers: asReader('mos_user_jwt=j.w.t') });
