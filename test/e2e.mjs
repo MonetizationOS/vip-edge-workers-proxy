@@ -235,7 +235,10 @@ section("workflow's own response replaces the page");
     eq('status', res.status, 402);
     eq('body', res.body, 'Payment required');
     eq('headers replaced', header(res.headers, 'content-type'), ['text/plain']);
-    eq('cookies replaced, anon included', header(res.headers, 'set-cookie'), ['paywall=1']);
+    eq('cookies replaced, the anon cookie kept', header(res.headers, 'set-cookie'), ['paywall=1', 'mos_anon_id=anon-wb-1; Path=/']);
+
+    const own = fresh({ respond: () => decisions({ surfaceBehavior: { http: { cookies: ['mos_anon_id=from-workflow; Path=/'] } } }) });
+    eq("the workflow's own anon cookie wins", header((await request(own)).headers, 'set-cookie'), ['mos_anon_id=from-workflow; Path=/']);
 }
 
 section('origin 404 still gets a decision, status preserved');
@@ -345,10 +348,9 @@ section('surfaceBehavior headers replacement wipes origin headers');
     const res = await request(state);
     eq('origin etag gone', header(res.headers, 'etag'), []);
     eq('replacement header present', header(res.headers, 'x-only'), ['this']);
-    // The set is rebuilt after the identity cookie is appended, as in the core stage order.
-    eq('replacement drops the anon cookie', header(res.headers, 'set-cookie'), []);
+    eq('the anon cookie survives the replacement', header(res.headers, 'set-cookie'), ['mos_anon_id=anon-wb-1; Path=/']);
     eq('no origin headers survive the replacement',
-        res.headers.entries().filter(([n]) => !['content-type', 'x-only', 'cache-control'].includes(n)), []);
+        res.headers.entries().filter(([n]) => !['content-type', 'x-only', 'cache-control', 'set-cookie'].includes(n)), []);
     eq('cache-control is set after the replacement', header(res.headers, 'cache-control'), ['private, no-store']);
 }
 
@@ -492,7 +494,7 @@ section('MOS_DECISIONS_PERCENT: sticky per reader through the bucket cookie (D4)
     }
     ok('a new reader landed in the rollout', inSample);
     eq('the token is not forwarded as an origin cookie', sentBody(inSample.s.mosCalls[0]).http.cookies, undefined);
-    eq('and survives a cookie reset', setCookieNames(inSample.r), ['reset', 'mos_bucket']);
+    eq('and survives a cookie reset, as the anon cookie does', setCookieNames(inSample.r), ['reset', 'mos_anon_id', 'mos_bucket']);
 }
 
 section('ignore patterns are regexes, anchored by the pattern');

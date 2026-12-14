@@ -5,7 +5,7 @@
 // applies componentBehaviors server-side and fills resource.meta from the page.
 import { onClientRequest, onClientResponse, Request, Response } from "@automattic/vip-edge-workers-sdk/assembly/index";
 import { Config, loadConfig } from "./config";
-import { selectDecisionCookies } from "./cookies";
+import { selectDecisionCookies, setCookieValue } from "./cookies";
 import { fetchDecisions } from "./decisions";
 import { buildResource, resourceFor } from "./resource";
 import { sampleReader } from "./sampling";
@@ -105,10 +105,12 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   resp.headers.delete("content-range");
 
   // Identity is persisted before the behaviour ops, matching the upstream stage order,
-  // so a `cookies` replacement in surfaceBehavior overrides it. Only when core would set it.
+  // so a workflow's cookie of the same name overrides it. Only when core would set it.
   const identifier = decisions.identity.identifier;
+  let anonCookie: string | null = null;
   if (shouldSetAnonCookie(cfg, req.cookies, setCookies, sentIdentity, identifier, decisions.identity.isAuthenticated)) {
-    resp.headers.append("set-cookie", cfg.anonCookie + "=" + identifier + "; Path=/");
+    anonCookie = cfg.anonCookie + "=" + identifier + "; Path=/";
+    resp.headers.append("set-cookie", anonCookie);
   }
 
   // The transformed page follows the JSON line. A workflow's own body stays in the JSON, in
@@ -116,6 +118,10 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   const behavior = compileHttpBehavior(decisions.surfaceBehavior.http);
   if (behavior !== null) {
     const status = applyHttpOps(behavior.ops, resp.headers);
+    // A `headers` or `cookies` replacement keeps the anonymous cookie, unless the workflow set its own.
+    if (anonCookie !== null && setCookieValue(resp.headers.getSetCookie(), cfg.anonCookie) === null) {
+      resp.headers.append("set-cookie", anonCookie);
+    }
     if (status != 0) resp.status = <u16>status;
     if (behavior.hasBody) resp.setBodyText(behavior.body);
     else if (streamedPage !== null) resp.body = streamedPage;
