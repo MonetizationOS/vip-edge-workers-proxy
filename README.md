@@ -9,7 +9,7 @@
 
 This worker includes handling for both HTTP response modification and CSS-targeted Components for content modifications including: removal/truncation, displaying offerings, and custom messaging.
 
-VIP edge workers are AssemblyScript compiled to WebAssembly, so this worker can't use [`@monetizationos/proxy`](https://www.npmjs.com/package/@monetizationos/proxy). It is a hand port of that pipeline, tracking 1.8.0, and behaves like our [Cloudflare proxy worker](https://github.com/MonetizationOS/cloudflare-proxy-worker). The intentional differences are listed by ID in [`DIVERGENCES.md`](DIVERGENCES.md). The SDK ships no host, so this repository also carries the local one the worker is tested on, in [`devkit/`](devkit).
+VIP edge workers are AssemblyScript compiled to WebAssembly, so this worker can't use [`@monetizationos/proxy`](https://www.npmjs.com/package/@monetizationos/proxy). It is a hand port of that pipeline, tracking 1.12.0, and behaves like our [Cloudflare proxy worker](https://github.com/MonetizationOS/cloudflare-proxy-worker). The intentional differences are listed by ID in [`DIVERGENCES.md`](DIVERGENCES.md). The SDK ships no host, so this repository also carries the local one the worker is tested on, in [`devkit/`](devkit).
 
 Not affiliated with Automattic.
 

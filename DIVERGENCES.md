@@ -1,10 +1,10 @@
-Tracks `@monetizationos/proxy` 1.8.0.
+Tracks `@monetizationos/proxy` 1.12.0.
 
 The port's scope of conformance is the contract with MOS and proxy conventions: the decisions request shape and headers, identity and the anonymous cookie, ignore patterns, surface-decision cookies, path gating, behaviour ops, custom and authenticated endpoints, and resource building. It is not HTML rewriting. Each difference from core that is intentional, or known and accepted, is listed here. Comments and tests that describe a divergence carry its ID.
 
 Bump `PORTED_CORE_VERSION` in `assembly/version.ts`, `config.portedCoreVersion` in `package.json` and the first line of this file together. `npm test` checks that all three agree.
 
-| ID | Area | Core 1.8.0 | This port | Why |
+| ID | Area | Core 1.12.0 | This port | Why |
 | --- | --- | --- | --- | --- |
 | D1 | Whole-body mode | Sends `http.proxyOrigin.status` only, never the page. Honours `surfaceBehavior.http.body` as a workflow-supplied replacement that skips components. | Also sends the page, as a decision stream (`application/vnd.mos.decision-stream.v1`): the request's JSON line, a newline, then the page's raw bytes. Serves the transformed page that MOS streams back after the decision's JSON line, and the page as served when none follows. `surfaceBehavior.http.body` is still a workflow's own body. | VIP's edge cannot rewrite HTML, so MOS does it. The stream is undocumented, needs whole-body enabled for the org (MOS answers 403 otherwise) and an `sk_` key. |
 | D2 | HTML rewriting | Applies `componentBehaviors`, injects `injectScriptUrl`, parses page metadata into `resource.meta`, rewrites links. | None of these. `componentBehaviors` is not modelled, and `resource.meta` is omitted. | MOS applies components server-side in whole-body mode and fills `resource.meta` from the page it is sent. |
