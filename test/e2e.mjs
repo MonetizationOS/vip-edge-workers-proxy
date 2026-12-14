@@ -36,16 +36,22 @@ const decisions = (over = {}) => ({
     ...over,
 });
 
-/** Fake WordPress, reached by VIP on a cache miss: HTML pages, a redirect, a feed and a gzip page. */
+/** Fake WordPress, reached by VIP on a cache miss: HTML pages, a redirect, a feed, a gzip page and byte ranges. */
 function wordpress(state, { url, headers }) {
     state.originCalls.push({ url, headers });
+    const range = header(headers, 'range')[0];
+    if (range === 'bytes=0-9') {
+        const page = state.originHtml ?? ORIGIN_HTML;
+        return { status: 206, headers: [['content-type', 'text/html; charset=utf-8'], ['accept-ranges', 'bytes'], ['content-range', `bytes 0-9/${page.length}`]], body: page.slice(0, 10) };
+    }
     if (url === '/old') return { status: 301, headers: [['location', '/story']], body: '' };
+    if (url === '/upper') return { status: 200, headers: [['content-type', 'Text/HTML; charset=UTF-8']], body: ORIGIN_HTML };
     if (url === '/feed') return { status: 200, headers: [['content-type', 'application/rss+xml']], body: '<rss/>' };
     if (url === '/gz') return { status: 200, headers: [['content-type', 'text/html'], ['content-encoding', 'gzip']], body: 'binary' };
     if (url.endsWith('.css')) return { status: 200, headers: [['content-type', 'text/css']], body: 'body{}' };
     return {
         status: state.originStatus ?? 200,
-        headers: [['content-type', 'text/html; charset=utf-8'], ['etag', 'W/"abc"'], ['set-cookie', 'wp_session=xyz; Path=/'], ...(state.originSetCookies ?? [])],
+        headers: [['content-type', 'text/html; charset=utf-8'], ['etag', 'W/"abc"'], ['accept-ranges', 'bytes'], ['set-cookie', 'wp_session=xyz; Path=/'], ...(state.originSetCookies ?? [])],
         body: state.originHtml ?? ORIGIN_HTML,
     };
 }
@@ -508,6 +514,35 @@ section('gating by response, not by path guess');
     state = fresh();
     const res = await request(state, { url: '/assets/app.css' });
     eq('static asset: no MOS call, untouched', [state.mosCalls.length, res.body], [0, 'body{}']);
+}
+
+section('range requests for pages get the whole page');
+{
+    const state = fresh();
+    const res = await request(state, { headers: [['host', 'site.test'], ['range', 'bytes=0-9'], ['if-range', 'W/"abc"']] });
+    eq('Range and If-Range not sent on', [header(state.originCalls[0].headers, 'range'), header(state.originCalls[0].headers, 'if-range')], [[], []]);
+    eq('MOS got the whole page', sentPage(state.mosCalls[0]), ORIGIN_HTML);
+    eq('the whole transformed page served', [res.status, res.body], [200, PAYWALLED_HTML]);
+    eq('Accept-Ranges removed from the decided page', header(res.headers, 'accept-ranges'), []);
+
+    const failed = await request(fresh({ mosFail: true }));
+    eq('the page as served keeps Accept-Ranges', header(failed.headers, 'accept-ranges'), ['bytes']);
+
+    const kept = fresh({ respond: () => decisions({ surfaceBehavior: { http: { addHeaders: [{ name: 'accept-ranges', value: 'none' }] } } }) });
+    eq('a workflow can set Accept-Ranges', header((await request(kept)).headers, 'accept-ranges'), ['none']);
+
+    // The path guess keeps Range on an asset-looking path, so a page there can come back partial (D22).
+    const asset = fresh();
+    const partial = await request(asset, { url: '/story.json', headers: [['host', 'site.test'], ['range', 'bytes=0-9']] });
+    eq('a range of a page is served as it is, with no MOS call', [asset.mosCalls.length, partial.status, partial.body, header(partial.headers, 'content-range')],
+        [0, 206, ORIGIN_HTML.slice(0, 10), [`bytes 0-9/${ORIGIN_HTML.length}`]]);
+}
+
+section('HTML Content-Type matched whatever its case');
+{
+    const state = fresh();
+    await request(state, { url: '/upper' });
+    eq('Text/HTML is decided', state.mosCalls.length, 1);
 }
 
 section('fail open on a MOS API error');

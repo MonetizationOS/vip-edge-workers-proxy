@@ -46,9 +46,14 @@ onClientRequest((req: Request): void => {
   // Stage 1b: authenticated API routing (POST/PUT/PATCH).
   if (handleAuthenticatedRoute(cfg, req, path, fullUrl)) return;
 
-  // MOS needs the page uncompressed, which has to be asked for before the response exists.
+  // MOS needs the whole page uncompressed, which has to be asked for before the response exists.
   // Every page request asks for the same variant, so the cache still shares one copy.
-  if (mayBePage(cfg, req)) req.headers.set("accept-encoding", "identity");
+  if (mayBePage(cfg, req)) {
+    req.headers.set("accept-encoding", "identity");
+    // Core refetches a partial page without these, which the worker cannot (D22).
+    req.headers.delete("range");
+    req.headers.delete("if-range");
+  }
 });
 
 onClientResponse((resp: Response): void => {
@@ -93,6 +98,11 @@ function decide(cfg: Config, req: Request, resp: Response): void {
   if (reply === null) return; // fail open: the page as served (D12)
   const decisions = reply.decisions;
   const streamedPage = reply.page;
+
+  // The served page is transformed, so its byte ranges aren't the origin's. Before the
+  // behaviour ops, as core, so a workflow can set them.
+  resp.headers.delete("accept-ranges");
+  resp.headers.delete("content-range");
 
   // Identity is persisted before the behaviour ops, matching the upstream stage order,
   // so a `cookies` replacement in surfaceBehavior overrides it. Only when core would set it.

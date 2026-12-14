@@ -85,11 +85,13 @@ function isIgnoredPath(cfg: Config, path: string): bool {
 
 /**
  * Mirrors the upstream proxy: decisions only for an HTML response that is not a
- * redirect, on a path that is not ignored. The Content-Type check is case-sensitive there too.
+ * redirect, on a path that is not ignored. A range of a page is served as it is (D22).
  */
 export function wantsDecision(cfg: Config, req: Request, resp: Response): bool {
   const contentType = resp.headers.get("content-type");
-  if (contentType === null || !contentType.startsWith("text/html")) return false;
+  // Media types are case-insensitive.
+  if (contentType === null || !contentType.toLowerCase().startsWith("text/html")) return false;
+  if (resp.status == 206) return false;
   if (resp.status >= 300 && resp.status < 400) return false;
   return !isIgnoredPath(cfg, req.path);
 }

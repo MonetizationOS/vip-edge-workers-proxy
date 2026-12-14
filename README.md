@@ -83,11 +83,11 @@ The worker runs in `onClientResponse`, after VIP's cache, and sends Monetization
 ```
 onClientRequest   1a  /mos-endpoints/*      -> fetch API, respondWith  (short-circuit)
                   1b  authenticated routes  -> merge body + identity, respondWith
-                  path not an asset or ignored -> accept-encoding: identity
+                  path not an asset or ignored -> accept-encoding: identity, no Range or If-Range
                         |
               (cache, or origin on a miss: the page is stored as the origin sent it)
                         |
-onClientResponse  text/html, not a redirect, path not ignored, uncompressed?
+onClientResponse  text/html, not a redirect or a range, path not ignored, uncompressed?
                                        no  -> served as is
                   POST /api/v1/surface-decisions  (application/vnd.mos.decision-stream.v1)
                        JSON line (http.proxyOrigin = { status }), \n, the page's raw bytes
@@ -110,7 +110,7 @@ onClientResponse  text/html, not a redirect, path not ignored, uncompressed?
 As with every MonetizationOS proxy, a failed decision serves the full page:
 
 - **MonetizationOS fails:** the page as served, unmodified.
-- **Not `text/html`, a redirect, compressed, or an ignored path:** as served, no MonetizationOS call.
+- **Not `text/html`, a redirect, a range (206), compressed, or an ignored path:** as served, no MonetizationOS call.
 - **Unconfigured:** pass-through.
 - **A transform fails mid-page:** once the JSON line is out, MonetizationOS can't change the status, so the response body errors. The host fails the fetch and serves the page as it was.
 
